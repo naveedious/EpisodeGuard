@@ -2,6 +2,8 @@ export const sonarrMockState = { queue: [], episode: null, episodeFile: null, re
 
 export function installSonarrMock() {
   sonarrMockState.calls = [];
+  sonarrMockState.releases = [];
+  sonarrMockState.history = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts = {}) => {
     const u = new URL(url.toString());
@@ -19,6 +21,7 @@ export function installSonarrMock() {
     }
     if (opts.method === 'GET' && path === '/release') return json(sonarrMockState.releases);
     if (opts.method === 'GET' && path === '/history') return json({ page: 1, records: sonarrMockState.history });
+    if (opts.method === 'POST' && path === '/release') return json({});
     if (opts.method === 'POST' && path.startsWith('/history/failed/')) return json({});
     if (opts.method === 'GET' && path.startsWith('/episodefile/')) {
       return sonarrMockState.episodeFile ? json(sonarrMockState.episodeFile) : json({}, 404);

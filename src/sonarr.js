@@ -471,6 +471,11 @@ export async function getEpisodeHistory(episodeId) {
   return data?.records ?? (Array.isArray(data) ? data : []);
 }
 
+/** Grab one specific release from a search result (what the interactive search does). */
+export async function grabRelease(release) {
+  return sonarrReq('POST', '/release', release);
+}
+
 /** Sonarr's "mark as failed": blocklists that release and fires a search. */
 export async function markHistoryFailed(historyId) {
   return sonarrReq('POST', `/history/failed/${historyId}`);

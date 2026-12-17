@@ -7,7 +7,7 @@ import {
 import {
   getQueueRecords, deleteQueueItem, manualImportEpisode,
   getEpisodeDetail, deleteEpisodeFile, searchEpisode, getEpisodeFile,
-  getEpisodeReleases, getEpisodeHistory, markHistoryFailed,
+  getEpisodeReleases, getEpisodeHistory, markHistoryFailed, grabRelease,
 } from './sonarr.js';
 import { resolveLocalPath } from './prober.js';
 import { sendAppriseNotification } from './notifications.js';
@@ -92,11 +92,51 @@ async function attemptFailed(rem, details) {
     await notify(rem, `Remediation exhausted for S${rem.season}E${rem.episode} after ${attempts} attempts: ${details}`);
   } else {
     setRemediationState(rem.episode_id, 'searching', { attempts });
-    await searchEpisode(rem.episode_id);
+    await grabChosenRelease(rem);
   }
 }
 
 const EXISTING_FILE_REJECTION = /^Existing file/i;
+
+function triedReleases(rem) {
+  try {
+    const parsed = JSON.parse(rem.blocked_releases || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+const qualityName = (r) => r.quality?.quality?.name || 'Unknown';
+
+/**
+ * Choose the release ourselves instead of letting Sonarr's EpisodeSearch pick, so a bad
+ * top-ranked release cannot be handed back over and over. Sonarr's own ranking is
+ * reproduced (quality weight, then release weight) and any quality tier that has already
+ * failed for this episode is skipped. Falls back to a plain search when nothing is left.
+ */
+async function grabChosenRelease(rem) {
+  const tried = triedReleases(rem);
+  const triedTitles = new Set(tried.map(t => t.title));
+  const triedQualities = new Set(tried.map(t => t.quality));
+  const releases = await getEpisodeReleases(rem.episode_id);
+  const acceptable = releases
+    .filter(r => !r.rejected || (r.rejections || []).every(x => EXISTING_FILE_REJECTION.test(x)))
+    .filter(r => !triedTitles.has(r.title))
+    .sort((a, b) => (b.qualityWeight || 0) - (a.qualityWeight || 0)
+      || (a.releaseWeight || 0) - (b.releaseWeight || 0));
+
+  const chosen = acceptable.find(r => !triedQualities.has(qualityName(r))) || acceptable[0];
+  if (!chosen) {
+    await searchEpisode(rem.episode_id);
+    return false;
+  }
+  await grabRelease(chosen);
+  setRemediationState(rem.episode_id, 'searching', {
+    blockedReleases: JSON.stringify([...tried, { title: chosen.title, quality: qualityName(chosen) }]),
+    details: `grabbed ${chosen.title}`,
+  });
+  logAction(rem, 'remediation_grabbed', `Grabbed ${chosen.title} (${qualityName(chosen)}) from ${chosen.indexer}.`);
+  return true;
+}
 
 /** Blocklist the release that produced the file currently on the episode. */
 async function blocklistSourceRelease(rem) {
@@ -129,7 +169,7 @@ async function unblockExistingFile(rem) {
     'Sonarr rejected every release because the corrupt file was still in the library. Deleted it and re-searching.');
   // Reset the state clock: the new search deserves a full timeout window.
   setRemediationState(rem.episode_id, 'searching', { details: 'corrupt file deleted' });
-  await searchEpisode(rem.episode_id);
+  await grabChosenRelease(rem);
   return true;
 }
 
@@ -292,7 +332,7 @@ export async function tickRemediations() {
     if (next) {
       setRemediationState(next.episode_id, 'searching');
       try {
-        await searchEpisode(next.episode_id);
+        await grabChosenRelease(next);
       } catch (err) {
         setRemediationState(next.episode_id, 'queued'); // retry promotion next tick
         console.error('[remediation] search trigger failed:', err.message);

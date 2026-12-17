@@ -198,8 +198,8 @@ test('searching row blocked only by the existing file deletes it, blocklists the
     assert.ok(sonarrMockState.calls.some(c => c.method === 'POST' && c.path === '/history/failed/9002'),
       'the release that produced the corrupt file is blocklisted');
     assert.equal(sonarrMockState.calls.filter(c => c.method === 'DELETE' && /episodefile\/7/.test(c.path)).length, 1);
-    assert.ok(sonarrMockState.calls.some(c => c.method === 'POST' && c.body?.name === 'EpisodeSearch'),
-      'search re-issued after the file left the library');
+    assert.ok(sonarrMockState.calls.some(c => c.method === 'POST' && c.path === '/release'),
+      'a replacement release is grabbed once the file has left the library');
     assert.ok(Date.now() - new Date(row.state_changed_at).getTime() < 60000,
       'the state clock resets so the new search gets its full window');
   } finally {
@@ -260,6 +260,82 @@ test('a corrupt replacement is blocklisted and deleted before the next attempt',
       'the release that produced the corrupt replacement is blocklisted');
     assert.equal(sonarrMockState.calls.filter(c => c.method === 'DELETE' && /episodefile\/99/.test(c.path)).length, 1,
       'the corrupt replacement is deleted so the search can proceed');
+  } finally { resetRemediation(42); restore(); }
+});
+
+const releaseFixture = (title, quality, qualityWeight, extra = {}) => ({
+  title, quality: { quality: { name: quality } }, qualityWeight, releaseWeight: 50,
+  indexer: 'NZBgeek (Prowlarr)', rejected: false, rejections: [], ...extra,
+});
+
+test('remediation grabs the release it picks instead of asking Sonarr to search', async () => {
+  const restore = installSonarrMock();
+  try {
+    const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl9-'));
+    const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media9-'));
+    setupPathMaps({ dlDir, mediaDir });
+    fs.mkdirSync(path.join(mediaDir, 'Sunny', 'Season 12'), { recursive: true });
+    makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv');
+
+    sonarrMockState.episode = { id: 42, hasFile: true, episodeFileId: 7 };
+    sonarrMockState.episodeFile = { id: 7, path: '/data/TV/Sunny/Season 12/sunny.s12e03.mkv' };
+    sonarrMockState.queue = [];
+    sonarrMockState.history = [{ id: 9004, eventType: 'grabbed', downloadId: 'AAA', sourceTitle: 'old' }];
+    sonarrMockState.releases = [
+      releaseFixture('Sunny.S12E03.720p.HDTV', 'HDTV-720p', 40,
+        { rejected: true, rejections: ['Existing file and the Quality profile does not allow upgrades'] }),
+      releaseFixture('Sunny.S12E03.1080p.WEB-DL', 'WEBDL-1080p', 80,
+        { rejected: true, rejections: ['Existing file and the Quality profile does not allow upgrades'] }),
+      releaseFixture('Sunny.S12E03.Blocklisted', 'Bluray-1080p', 90,
+        { rejected: true, rejections: ['Release is blocklisted'] }),
+    ];
+
+    createRemediation({ seriesId: 1, episodeId: 42, showTitle: 'Sunny', season: 12, episode: 3,
+      oldFileId: 7, reason: 'corrupt_stream' });
+    setRemediationState(42, 'searching');
+    backdate(42, 2);
+
+    await tickRemediations();
+
+    const grabs = sonarrMockState.calls.filter(c => c.method === 'POST' && c.path === '/release');
+    assert.equal(grabs.length, 1, 'one release grabbed directly');
+    assert.equal(grabs[0].body.title, 'Sunny.S12E03.1080p.WEB-DL', 'highest quality weight that is not blocklisted');
+    assert.equal(sonarrMockState.calls.filter(c => c.method === 'POST' && c.body?.name === 'EpisodeSearch').length, 0,
+      'no blind EpisodeSearch when a release can be chosen');
+  } finally { resetRemediation(42); restore(); }
+});
+
+test('a quality tier that already failed is skipped on the next pick', async () => {
+  const restore = installSonarrMock();
+  try {
+    const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl10-'));
+    const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media10-'));
+    setupPathMaps({ dlDir, mediaDir });
+    fs.mkdirSync(path.join(mediaDir, 'Sunny', 'Season 12'), { recursive: true });
+    makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv');
+
+    sonarrMockState.episode = { id: 42, hasFile: true, episodeFileId: 7 };
+    sonarrMockState.episodeFile = { id: 7, path: '/data/TV/Sunny/Season 12/sunny.s12e03.mkv' };
+    sonarrMockState.queue = [];
+    sonarrMockState.history = [{ id: 9005, eventType: 'grabbed', downloadId: 'BBB', sourceTitle: 'old' }];
+    sonarrMockState.releases = [
+      releaseFixture('Sunny.S12E03.BluRay.A', 'Bluray-1080p', 95,
+        { rejected: true, rejections: ['Existing file and the Quality profile does not allow upgrades'] }),
+      releaseFixture('Sunny.S12E03.WEBDL', 'WEBDL-1080p', 80,
+        { rejected: true, rejections: ['Existing file and the Quality profile does not allow upgrades'] }),
+    ];
+
+    createRemediation({ seriesId: 1, episodeId: 42, showTitle: 'Sunny', season: 12, episode: 3,
+      oldFileId: 7, reason: 'corrupt_stream' });
+    setRemediationState(42, 'searching', {
+      blockedReleases: JSON.stringify([{ title: 'Sunny.S12E03.BluRay.OLD', quality: 'Bluray-1080p' }]),
+    });
+    backdate(42, 2);
+
+    await tickRemediations();
+
+    const grab = sonarrMockState.calls.find(c => c.method === 'POST' && c.path === '/release');
+    assert.equal(grab.body.title, 'Sunny.S12E03.WEBDL', 'steps down a tier instead of retrying Bluray-1080p');
   } finally { resetRemediation(42); restore(); }
 });
 
