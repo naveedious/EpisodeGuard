@@ -153,6 +153,24 @@ async function tickSearching(rem) {
     setRemediationState(rem.episode_id, 'verifying', { details: `queueId=${record.id}` });
     return;
   }
+
+  // Sonarr imports a grabbed replacement itself as soon as the download finishes, so the
+  // queue item can be gone before this tick ever sees it. Verify whatever is on disk now.
+  const ep = await getEpisodeDetail(rem.episode_id).catch(() => null);
+  if (ep && ep.episodeFileId && ep.episodeFileId !== rem.old_file_id) {
+    const file = await getEpisodeFile(ep.episodeFileId).catch(() => null);
+    if (!file?.path) return; // file record not readable yet, try again next tick
+    const decoded = await fullDecode(resolveMediaPath(file.path), { timeoutMs: 900000 });
+    if (decoded.pass) {
+      setRemediationState(rem.episode_id, 'swapped', { details: `replacement verified on disk (file ${ep.episodeFileId})` });
+      logAction(rem, 'remediation_swapped', 'Sonarr imported the replacement itself; verified clean on disk.');
+      await notify(rem, `S${rem.season}E${rem.episode}: corrupt file replaced with a verified clean copy.`);
+      return;
+    }
+    if (decoded.timeout) return; // inconclusive - retry next tick
+    await attemptFailed(rem, `replacement decode failed: ${decoded.error}`);
+    return;
+  }
   const inState = Date.now() - tsMillis(rem.state_changed_at);
   const recs = await getQueueRecords();
   const anyForEpisode = recs.some(r => r.episodeId === rem.episode_id);
