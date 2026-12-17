@@ -44,6 +44,9 @@ Episode Guard can inspect upcoming episodes already on disk during lookahead che
    the downloads folder before anything is touched; only then is the old file swapped
    out via Sonarr manual import, and the final file is decoded once more. Failed
    replacements are blocklisted, up to 3 different releases, then a summary alert.
+   The loop runs on every poll cycle, whether or not anyone is watching, and every
+   waiting state has a time limit: a search that produces no download within 24
+   hours counts as a failed attempt instead of holding the queue open.
    Falls back to the old delete-first behaviour (with a warning) if the downloads
    folder is not mounted. Exhausted remediations can be cleared via
    `POST /api/remediation/:episodeId/reset`.
@@ -177,6 +180,9 @@ If no OIDC provider is configured, or the provider is unavailable, the login pag
 | `APP_URL` | no | Full URL Episode Guard is reachable at, used for OIDC redirect URIs. Default: `http://localhost:8988` |
 | `PORT` | no | Override the default port (8988) |
 | `DATA_DIR` | no | Path inside container for SQLite DB. Default: `/data` |
+| `REMEDIATION_MAX_ATTEMPTS` | no | Different releases to try before an episode is marked exhausted. Default: `3` |
+| `REMEDIATION_QUEUE_TIMEOUT_HOURS` | no | A queue item stuck this long counts as a failed attempt. Default: `6` |
+| `REMEDIATION_SEARCHING_TIMEOUT_HOURS` | no | A search with no download after this long counts as a failed attempt. Default: `24` |
 
 ## In-app settings
 
@@ -254,7 +260,7 @@ When both Tautulli and Jellyfin are configured, Episode Guard polls both simulta
 
 ## Version display
 
-The app header shows the current version (e.g. `v2.0.0`) next to the Episode Guard logo. It reads from `/api/version`, which pulls the version field from `package.json` at startup.
+The app header shows the current version (e.g. `v2.0.1`) next to the Episode Guard logo. It reads from `/api/version`, which pulls the version field from `package.json` at startup.
 
 ## Building
 

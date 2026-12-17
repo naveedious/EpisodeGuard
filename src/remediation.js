@@ -15,6 +15,9 @@ import { sendAppriseNotification } from './notifications.js';
 const maxAttempts = () => parseInt(process.env.REMEDIATION_MAX_ATTEMPTS || '3', 10);
 const queueTimeoutMs = () => parseInt(process.env.REMEDIATION_QUEUE_TIMEOUT_HOURS || '6', 10) * 3600000;
 const searchingTimeoutMs = () => parseInt(process.env.REMEDIATION_SEARCHING_TIMEOUT_HOURS || '24', 10) * 3600000;
+// state_changed_at is stored as ISO with a trailing Z; adding another one
+// yields Invalid Date, which makes every timeout comparison false.
+const tsMillis = (s) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z').getTime();
 const downloadsDir = () => process.env.DOWNLOADS_DIR || '';
 
 function pathPrefixes() {
@@ -99,7 +102,7 @@ async function tickSearching(rem) {
     setRemediationState(rem.episode_id, 'verifying', { details: `queueId=${record.id}` });
     return;
   }
-  const inState = Date.now() - new Date(rem.state_changed_at + 'Z').getTime();
+  const inState = Date.now() - tsMillis(rem.state_changed_at);
   const recs = await getQueueRecords();
   const anyForEpisode = recs.some(r => r.episodeId === rem.episode_id);
   if (inState > searchingTimeoutMs() || (!anyForEpisode && inState > 3600000)) {
@@ -117,7 +120,7 @@ async function tickVerifying(rem) {
   try {
     await waitForStableFile(local, { intervalMs: 5000, checks: 2, maxWaitMs: 120000 });
   } catch {
-    const inState = Date.now() - new Date(rem.state_changed_at + 'Z').getTime();
+    const inState = Date.now() - tsMillis(rem.state_changed_at);
     if (inState > queueTimeoutMs()) {
       try { await deleteQueueItem(record.id, { removeFromClient: true, blocklist: true }); } catch {}
       await attemptFailed(rem, 'queued file never stabilised (queue timeout)');

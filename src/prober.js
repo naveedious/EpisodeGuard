@@ -59,12 +59,12 @@ export function evaluateIntegrity({ actualDurationSec, expectedRuntimeSec, toler
  */
 export async function runTailDecode(exec, args, timeoutMs) {
   try {
-    await exec(args, { timeout: timeoutMs, maxBuffer: 512 * 1024 });
+    await exec('ffmpeg', args, { timeout: timeoutMs, maxBuffer: 512 * 1024 });
     return null;
   } catch (err) {
     if (!err.killed) return err.stderr || err.message;
     try {
-      await exec(args, { timeout: timeoutMs * 2, maxBuffer: 512 * 1024 });
+      await exec('ffmpeg', args, { timeout: timeoutMs * 2, maxBuffer: 512 * 1024 });
       return null;
     } catch (err2) {
       return err2.killed

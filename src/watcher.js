@@ -85,6 +85,14 @@ async function runWatcher() {
 
   try { purgeOldLogs(); } catch (err) { console.error('[watcher] Log purge error:', err.message); }
 
+  // Drive any active remediation loops - independent of who is watching
+  try {
+    const { tickRemediations } = await import('./remediation.js');
+    await tickRemediations();
+  } catch (err) {
+    console.error('[watcher] Remediation tick error:', err.message);
+  }
+
   const webhookEnabled = getSetting('webhook_enabled') === '1';
   state.webhookEnabled = webhookEnabled;
 
@@ -182,13 +190,6 @@ async function runWatcher() {
     if (!activeSessions.has(key)) processed.delete(key);
   }
 
-  // Drive any active remediation loops
-  try {
-    const { tickRemediations } = await import('./remediation.js');
-    await tickRemediations();
-  } catch (err) {
-    console.error('[watcher] Remediation tick error:', err.message);
-  }
 }
 
 async function processEpisode(ep, series, trigger, queuedEpisodeIds = new Set()) {

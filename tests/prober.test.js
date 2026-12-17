@@ -59,8 +59,10 @@ test('runTailDecode retries on timeout with doubled timeout, passes stderr error
   let calls = 0;
   const seen = [];
   const killed = (t) => Object.assign(new Error('killed'), { killed: true });
-  const fake = async (args, opts) => { calls += 1; seen.push(opts.timeout); throw killed(); };
+  const bins = [];
+  const fake = async (file, args, opts) => { calls += 1; bins.push(file); seen.push(opts.timeout); throw killed(); };
   const r = await runTailDecode(fake, ['-v', 'error'], 1000);
+  assert.deepEqual(bins, ['ffmpeg', 'ffmpeg']);
   assert.match(r, /probe timeout after retry \(1000ms then 2000ms\)/);
   assert.deepEqual(seen, [1000, 2000]);
   assert.equal(await runTailDecode(async () => null, [], 1000), null);
