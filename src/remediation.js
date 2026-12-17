@@ -98,6 +98,16 @@ async function attemptFailed(rem, details) {
 
 const EXISTING_FILE_REJECTION = /^Existing file/i;
 
+/** Blocklist the release that produced the file currently on the episode. */
+async function blocklistSourceRelease(rem) {
+  const history = await getEpisodeHistory(rem.episode_id).catch(() => []);
+  const grabbed = history.find(h => h.eventType === 'grabbed' && h.downloadId)
+    || history.find(h => h.eventType === 'downloadFolderImported' && h.downloadId);
+  if (!grabbed) return;
+  await markHistoryFailed(grabbed.id).catch(err =>
+    console.warn('[remediation] blocklist via history/failed failed:', err.message));
+}
+
 /**
  * Sonarr refuses every release while the episode still has a file and the quality
  * profile disallows upgrades, so the search can never succeed until the corrupt file
@@ -113,15 +123,7 @@ async function unblockExistingFile(rem) {
   const ep = await getEpisodeDetail(rem.episode_id).catch(() => null);
   if (!ep || !ep.episodeFileId || ep.episodeFileId !== rem.old_file_id) return false; // library file already changed
 
-  // Blocklist the release that produced this file so the re-search cannot hand it back.
-  const history = await getEpisodeHistory(rem.episode_id).catch(() => []);
-  const grabbed = history.find(h => h.eventType === 'grabbed' && h.downloadId)
-    || history.find(h => h.eventType === 'downloadFolderImported' && h.downloadId);
-  if (grabbed) {
-    await markHistoryFailed(grabbed.id).catch(err =>
-      console.warn('[remediation] blocklist via history/failed failed:', err.message));
-  }
-
+  await blocklistSourceRelease(rem);
   await deleteEpisodeFile(rem.old_file_id);
   logAction(rem, 'remediation_unblocked',
     'Sonarr rejected every release because the corrupt file was still in the library. Deleted it and re-searching.');
@@ -152,6 +154,10 @@ async function tickSearching(rem) {
       return;
     }
     if (decoded.timeout) return; // inconclusive - retry next tick
+    // The replacement is corrupt too: blocklist it and drop it, or the next search grabs it again.
+    await blocklistSourceRelease(rem);
+    await deleteEpisodeFile(ep.episodeFileId).catch(err =>
+      console.warn('[remediation] could not delete the corrupt replacement:', err.message));
     await attemptFailed(rem, `replacement decode failed: ${decoded.error}`);
     return;
   }
