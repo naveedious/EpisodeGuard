@@ -164,17 +164,14 @@ function backdate(episodeId, hours) {
     .run(new Date(Date.now() - hours * 3600 * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), episodeId);
 }
 
-test('searching row blocked only by the existing file quarantines it, blocklists the release, re-searches', async () => {
+test('searching row blocked only by the existing file deletes it, blocklists the release, re-searches', async () => {
   const restore = installSonarrMock();
-  const prevQuarantine = process.env.QUARANTINE_DIR;
   try {
     const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl5-'));
     const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media5-'));
-    const quarantineDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-quar-'));
     setupPathMaps({ dlDir, mediaDir });
-    process.env.QUARANTINE_DIR = quarantineDir;
     fs.mkdirSync(path.join(mediaDir, 'Sunny', 'Season 12'), { recursive: true });
-    const libFile = makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv');
+    makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv');
 
     sonarrMockState.episode = { id: 42, hasFile: true, episodeFileId: 7 };
     sonarrMockState.episodeFile = { id: 7, path: '/data/TV/Sunny/Season 12/sunny.s12e03.mkv' };
@@ -205,11 +202,7 @@ test('searching row blocked only by the existing file quarantines it, blocklists
       'search re-issued after the file left the library');
     assert.ok(Date.now() - new Date(row.state_changed_at).getTime() < 60000,
       'the state clock resets so the new search gets its full window');
-    const kept = path.join(quarantineDir, '42-sunny.s12e03.mkv');
-    assert.ok(fs.existsSync(kept), 'a recoverable copy is kept before the library file goes');
-    assert.equal(fs.statSync(kept).ino, fs.statSync(libFile).ino, 'quarantine copy is a hardlink, not a second copy');
   } finally {
-    if (prevQuarantine === undefined) delete process.env.QUARANTINE_DIR; else process.env.QUARANTINE_DIR = prevQuarantine;
     resetRemediation(42); restore();
   }
 });
@@ -263,15 +256,12 @@ test('an externally imported replacement that fails decode counts as a failed at
   } finally { resetRemediation(42); restore(); }
 });
 
-test('releases rejected for other reasons are left alone: no delete, no quarantine', async () => {
+test('releases rejected for other reasons are left alone: the file is not deleted', async () => {
   const restore = installSonarrMock();
-  const prevQuarantine = process.env.QUARANTINE_DIR;
   try {
     const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl6-'));
     const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media6-'));
-    const quarantineDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-quar6-'));
     setupPathMaps({ dlDir, mediaDir });
-    process.env.QUARANTINE_DIR = quarantineDir;
     fs.mkdirSync(path.join(mediaDir, 'Sunny', 'Season 12'), { recursive: true });
     makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv');
 
@@ -292,9 +282,7 @@ test('releases rejected for other reasons are left alone: no delete, no quaranti
 
     assert.equal(getRemediation(42).attempts, 1, 'no eligible release = a normal failed attempt');
     assert.equal(sonarrMockState.calls.filter(c => c.method === 'DELETE' && /episodefile/.test(c.path)).length, 0);
-    assert.equal(fs.readdirSync(quarantineDir).length, 0);
   } finally {
-    if (prevQuarantine === undefined) delete process.env.QUARANTINE_DIR; else process.env.QUARANTINE_DIR = prevQuarantine;
     resetRemediation(42); restore();
   }
 });
