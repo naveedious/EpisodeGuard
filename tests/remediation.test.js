@@ -214,6 +214,55 @@ test('searching row blocked only by the existing file quarantines it, blocklists
   }
 });
 
+test('a replacement Sonarr imported itself is verified and marked swapped', async () => {
+  const restore = installSonarrMock();
+  try {
+    const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl7-'));
+    const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media7-'));
+    setupPathMaps({ dlDir, mediaDir });
+    fs.mkdirSync(path.join(mediaDir, 'Sunny', 'Season 12'), { recursive: true });
+    makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv');
+
+    sonarrMockState.episode = { id: 42, hasFile: true, episodeFileId: 99 }; // 99, not the corrupt 7
+    sonarrMockState.episodeFile = { id: 99, path: '/data/TV/Sunny/Season 12/sunny.s12e03.mkv' };
+    sonarrMockState.queue = []; // Sonarr already imported it, nothing left in the queue
+
+    createRemediation({ seriesId: 1, episodeId: 42, showTitle: 'Sunny', season: 12, episode: 3,
+      oldFileId: 7, reason: 'corrupt_stream' });
+    setRemediationState(42, 'searching');
+
+    await tickRemediations();
+
+    assert.equal(getRemediation(42).state, 'swapped');
+    assert.equal(sonarrMockState.calls.filter(c => c.method === 'DELETE' && /episodefile/.test(c.path)).length, 0,
+      'the healthy replacement must not be deleted');
+  } finally { resetRemediation(42); restore(); }
+});
+
+test('an externally imported replacement that fails decode counts as a failed attempt', async () => {
+  const restore = installSonarrMock();
+  try {
+    const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl8-'));
+    const mediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media8-'));
+    setupPathMaps({ dlDir, mediaDir });
+    fs.mkdirSync(path.join(mediaDir, 'Sunny', 'Season 12'), { recursive: true });
+    makeMedia(path.join(mediaDir, 'Sunny', 'Season 12'), 'sunny.s12e03.mkv', { corrupt: true });
+
+    sonarrMockState.episode = { id: 42, hasFile: true, episodeFileId: 99 };
+    sonarrMockState.episodeFile = { id: 99, path: '/data/TV/Sunny/Season 12/sunny.s12e03.mkv' };
+    sonarrMockState.queue = [];
+
+    createRemediation({ seriesId: 1, episodeId: 42, showTitle: 'Sunny', season: 12, episode: 3,
+      oldFileId: 7, reason: 'corrupt_stream' });
+    setRemediationState(42, 'searching');
+
+    await tickRemediations();
+
+    assert.equal(getRemediation(42).attempts, 1);
+    assert.equal(getRemediation(42).state, 'searching');
+  } finally { resetRemediation(42); restore(); }
+});
+
 test('releases rejected for other reasons are left alone: no delete, no quarantine', async () => {
   const restore = installSonarrMock();
   const prevQuarantine = process.env.QUARANTINE_DIR;

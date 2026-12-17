@@ -1,6 +1,6 @@
 {
   "name": "episode-guard",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Monitors Tautulli for playing TV episodes and ensures Sonarr has upcoming episodes ready",
   "main": "src/index.js",
   "type": "module",
