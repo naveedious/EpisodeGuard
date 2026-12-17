@@ -85,6 +85,7 @@ Each failed attempt adds a Sonarr blocklist entry (`removeFromClient: true, bloc
 `suspect -> confirmed -> searching -> verifying -> importing -> swapped | exhausted`
 
 - Rows survive container restarts; the watcher resumes polling on boot.
+- The tick runs on every watcher poll, whether or not anyone is playing. Remediation never waits for a playback event.
 - Any queue item stuck in a non-completed state longer than `REMEDIATION_QUEUE_TIMEOUT_HOURS` (default: 6) counts as a failed attempt: remove with blocklist, retry.
 - If Sonarr reports the download failed before completion, same handling.
 

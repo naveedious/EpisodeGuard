@@ -12,7 +12,7 @@ process.env.SONARR_API_KEY = process.env.SONARR_API_KEY || 'mock-key';
 
 const { installSonarrMock, sonarrMockState } = await import('./helpers/sonarr-mock.js');
 const { getQueueRecords, deleteQueueItem, manualImportEpisode, getEpisodeDetail } = await import('../src/sonarr.js');
-const { createRemediation, getRemediation, setRemediationState, resetRemediation } = await import('../src/db.js');
+const { createRemediation, getRemediation, setRemediationState, resetRemediation, getDb } = await import('../src/db.js');
 
 test('queue helpers talk to the right Sonarr endpoints', async () => {
   const restore = installSonarrMock();
@@ -138,6 +138,25 @@ test('corrupt replacements are blocklisted, attempts increment, exhaust at cap, 
     // old file NEVER deleted in a failed loop
     assert.equal(sonarrMockState.calls.filter(c => c.method === 'DELETE' && /episodefile/.test(c.path)).length, 0);
   } finally { resetRemediation(42); restore(); }
+});
+
+test('a searching remediation past its timeout is retried, not left holding the slot', async () => {
+  const restore = installSonarrMock();
+  try {
+    setupPathMaps({ dlDir: fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl4-')),
+      mediaDir: fs.mkdtempSync(path.join(os.tmpdir(), 'eg-media4-')) });
+    createRemediation({ seriesId: 1, episodeId: 46, showTitle: 'Sunny', season: 12, episode: 7,
+      oldFileId: 11, reason: 'corrupt_stream' });
+    setRemediationState(46, 'searching');
+    // backdate the state change the way the schema writes it: ISO with a trailing Z
+    getDb().prepare('UPDATE remediation_episodes SET state_changed_at = ? WHERE episode_id = 46')
+      .run(new Date(Date.now() - 48 * 3600 * 1000).toISOString().replace(/\.\d+Z$/, 'Z'));
+
+    await tickRemediations();
+    const row = getRemediation(46);
+    assert.equal(row.attempts, 1);
+    assert.equal(row.state, 'searching');
+  } finally { resetRemediation(46); restore(); }
 });
 
 test('startRemediation: loop entry with downloads dir; delete-first fallback without it', async () => {
