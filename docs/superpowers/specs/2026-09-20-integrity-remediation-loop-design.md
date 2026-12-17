@@ -87,6 +87,7 @@ Each failed attempt adds a Sonarr blocklist entry (`removeFromClient: true, bloc
 - Rows survive container restarts; the watcher resumes polling on boot.
 - The tick runs on every watcher poll, whether or not anyone is playing. Remediation never waits for a playback event.
 - Any queue item stuck in a non-completed state longer than `REMEDIATION_QUEUE_TIMEOUT_HOURS` (default: 6) counts as a failed attempt: remove with blocklist, retry.
+- A `searching` row whose releases are all rejected only because the episode still has a file cannot progress: Sonarr refuses upgrades while a file is present. Before the attempt is counted, the corrupt file is hardlinked into `QUARANTINE_DIR`, removed from Sonarr, its source release is blocklisted through `history/failed`, and the search is re-issued. Without `QUARANTINE_DIR` nothing is deleted and the attempt fails as before.
 - If Sonarr reports the download failed before completion, same handling.
 
 ### Fallback
@@ -102,6 +103,7 @@ New env vars, all with sane defaults so the feature works without touching compo
 | `DOWNLOADS_DIR` | unset | Read-only mount of the downloads root (the extracted location Sonarr imports from, including anything unpackerr writes); presence enables queue-file verification |
 | `REMEDIATION_MAX_ATTEMPTS` | `3` | Distinct releases tried before exhausted |
 | `REMEDIATION_QUEUE_TIMEOUT_HOURS` | `6` | Stuck queue item treated as failed |
+| `QUARANTINE_DIR` | unset | Writable directory on the media filesystem for the hardlinked copy of a corrupt file that has to leave the library; unset disables the quarantine step |
 
 Existing `integrity_check_mode` keeps its two values; the verify-before-swap loop replaces what `Auto-Remediate` does internally. No new mode names to configure.
 

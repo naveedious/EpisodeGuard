@@ -1,4 +1,5 @@
 import fs from 'fs';
+import path from 'path';
 import { fullDecode, waitForStableFile } from './decoder.js';
 import {
   createRemediation, getRemediation, setRemediationState,
@@ -8,6 +9,7 @@ import {
 import {
   getQueueRecords, deleteQueueItem, manualImportEpisode,
   getEpisodeDetail, deleteEpisodeFile, searchEpisode, getEpisodeFile,
+  getEpisodeReleases, getEpisodeHistory, markHistoryFailed,
 } from './sonarr.js';
 import { resolveLocalPath } from './prober.js';
 import { sendAppriseNotification } from './notifications.js';
@@ -96,6 +98,55 @@ async function attemptFailed(rem, details) {
   }
 }
 
+const EXISTING_FILE_REJECTION = /^Existing file/i;
+
+/**
+ * Sonarr refuses every release while the episode still has a file and the quality
+ * profile disallows upgrades, so the search can never succeed until the corrupt file
+ * leaves the library. Quarantine a link to it first: the last copy of a file is never
+ * deleted without a recoverable backup. Returns true when it unblocked the search.
+ */
+async function unblockExistingFile(rem) {
+  const releases = await getEpisodeReleases(rem.episode_id);
+  const blockedOnlyByFile = releases.some(r =>
+    r.rejected && (r.rejections || []).every(x => EXISTING_FILE_REJECTION.test(x)));
+  if (!blockedOnlyByFile) return false;
+
+  const quarantineDir = process.env.QUARANTINE_DIR || '';
+  if (!quarantineDir) return false; // no safe place for the copy - leave today's behaviour alone
+
+  const ep = await getEpisodeDetail(rem.episode_id).catch(() => null);
+  if (!ep || !ep.episodeFileId || ep.episodeFileId !== rem.old_file_id) return false; // library file already changed
+
+  const epFile = await getEpisodeFile(rem.old_file_id).catch(() => null);
+  if (!epFile?.path) return false;
+  const local = resolveMediaPath(epFile.path);
+  const keep = path.join(quarantineDir, `${rem.episode_id}-${path.basename(local)}`);
+  await fs.promises.mkdir(quarantineDir, { recursive: true });
+  try {
+    await fs.promises.link(local, keep);
+  } catch (err) {
+    if (err.code !== 'EEXIST') await fs.promises.copyFile(local, keep); // cross-device fallback
+  }
+
+  // Blocklist the release that produced this file so the re-search cannot hand it back.
+  const history = await getEpisodeHistory(rem.episode_id).catch(() => []);
+  const grabbed = history.find(h => h.eventType === 'grabbed' && h.downloadId)
+    || history.find(h => h.eventType === 'downloadFolderImported' && h.downloadId);
+  if (grabbed) {
+    await markHistoryFailed(grabbed.id).catch(err =>
+      console.warn('[remediation] blocklist via history/failed failed:', err.message));
+  }
+
+  await deleteEpisodeFile(rem.old_file_id);
+  logAction(rem, 'remediation_unblocked',
+    `Sonarr rejected every release because the corrupt file was still in the library. Copied it to ${keep}, removed it from the library, and re-searching.`);
+  // Reset the state clock: the new search deserves a full timeout window.
+  setRemediationState(rem.episode_id, 'searching', { details: `quarantined to ${keep}` });
+  await searchEpisode(rem.episode_id);
+  return true;
+}
+
 async function tickSearching(rem) {
   const record = await findQueueRecord(rem);
   if (record) {
@@ -106,6 +157,11 @@ async function tickSearching(rem) {
   const recs = await getQueueRecords();
   const anyForEpisode = recs.some(r => r.episodeId === rem.episode_id);
   if (inState > searchingTimeoutMs() || (!anyForEpisode && inState > 3600000)) {
+    const unblocked = await unblockExistingFile(rem).catch(err => {
+      console.error('[remediation] unblock failed:', err.message);
+      return false;
+    });
+    if (unblocked) return;
     await attemptFailed(rem, 'no completed download arrived in time');
   }
 }
