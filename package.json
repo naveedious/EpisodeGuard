@@ -1,6 +1,6 @@
 {
   "name": "episode-guard",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Monitors Tautulli for playing TV episodes and ensures Sonarr has upcoming episodes ready",
   "main": "src/index.js",
   "type": "module",
@@ -15,5 +15,9 @@
     "express-session": "^1.18.0",
     "better-sqlite3-session-store": "^0.1.0",
     "bcryptjs": "^2.4.3"
+  },
+  "overrides": {
+    "body-parser": "^1.20.9",
+    "proxy-addr": "^2.0.8"
   }
 }
