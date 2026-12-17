@@ -232,7 +232,7 @@ test('a replacement Sonarr imported itself is verified and marked swapped', asyn
   } finally { resetRemediation(42); restore(); }
 });
 
-test('an externally imported replacement that fails decode counts as a failed attempt', async () => {
+test('a corrupt replacement is blocklisted and deleted before the next attempt', async () => {
   const restore = installSonarrMock();
   try {
     const dlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eg-dl8-'));
@@ -244,6 +244,9 @@ test('an externally imported replacement that fails decode counts as a failed at
     sonarrMockState.episode = { id: 42, hasFile: true, episodeFileId: 99 };
     sonarrMockState.episodeFile = { id: 99, path: '/data/TV/Sunny/Season 12/sunny.s12e03.mkv' };
     sonarrMockState.queue = [];
+    sonarrMockState.history = [
+      { id: 9003, eventType: 'grabbed', downloadId: 'XYZ', sourceTitle: 'Sunny.S12E03.Bad' },
+    ];
 
     createRemediation({ seriesId: 1, episodeId: 42, showTitle: 'Sunny', season: 12, episode: 3,
       oldFileId: 7, reason: 'corrupt_stream' });
@@ -253,6 +256,10 @@ test('an externally imported replacement that fails decode counts as a failed at
 
     assert.equal(getRemediation(42).attempts, 1);
     assert.equal(getRemediation(42).state, 'searching');
+    assert.ok(sonarrMockState.calls.some(c => c.method === 'POST' && c.path === '/history/failed/9003'),
+      'the release that produced the corrupt replacement is blocklisted');
+    assert.equal(sonarrMockState.calls.filter(c => c.method === 'DELETE' && /episodefile\/99/.test(c.path)).length, 1,
+      'the corrupt replacement is deleted so the search can proceed');
   } finally { resetRemediation(42); restore(); }
 });
 
