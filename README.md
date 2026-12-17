@@ -59,9 +59,12 @@ volumes:
   - ./data:/data
   - /data/TV:/tv:ro
   - /data/Downloads:/downloads:ro   # downloads root incl. unpackerr output
+  - /data/TV/.episodeguard-quarantine:/quarantine   # writable, same filesystem as /tv
 ```
 
 Verify-before-swap needs this mount plus `DOWNLOADS_DIR=/downloads`. Without it, remediation falls back to delete-first.
+
+`QUARANTINE_DIR=/quarantine` turns on the quarantine step. Sonarr rejects every release while the episode still has a file and the quality profile disallows upgrades, so the corrupt file has to leave the library before a replacement can be grabbed. Episode Guard hardlinks it into the quarantine directory first, so the last copy is never lost. Create the host directory before starting the container.
 
 ## Activity log
 
@@ -183,6 +186,7 @@ If no OIDC provider is configured, or the provider is unavailable, the login pag
 | `REMEDIATION_MAX_ATTEMPTS` | no | Different releases to try before an episode is marked exhausted. Default: `3` |
 | `REMEDIATION_QUEUE_TIMEOUT_HOURS` | no | A queue item stuck this long counts as a failed attempt. Default: `6` |
 | `REMEDIATION_SEARCHING_TIMEOUT_HOURS` | no | A search with no download after this long counts as a failed attempt. Default: `24` |
+| `QUARANTINE_DIR` | no | Writable directory on the media filesystem. When set, a corrupt file is hardlinked here before it is removed from Sonarr, because Sonarr refuses every release while the episode still has a file. Unset leaves the file in place and the search keeps failing |
 
 ## In-app settings
 

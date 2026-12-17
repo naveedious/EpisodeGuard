@@ -1,4 +1,4 @@
-export const sonarrMockState = { queue: [], episode: null, episodeFile: null, calls: [] };
+export const sonarrMockState = { queue: [], episode: null, episodeFile: null, releases: [], history: [], calls: [] };
 
 export function installSonarrMock() {
   sonarrMockState.calls = [];
@@ -13,8 +13,13 @@ export function installSonarrMock() {
     if (opts.method === 'DELETE' && path.startsWith('/queue/')) return json({});
     if (opts.method === 'DELETE' && path.startsWith('/episodefile/')) return json({});
     if (opts.method === 'POST' && path === '/command') return json({ id: 1, status: 'queued' });
-    if (opts.method === 'GET' && path === '/episode/42') return json(sonarrMockState.episode || { id: 42, hasFile: false, episodeFileId: null });
-    if (opts.method === 'GET' && path === '/episode/44') return json(sonarrMockState.episode || { id: 44, hasFile: false, episodeFileId: null });
+    if (opts.method === 'GET' && /^\/episode\/\d+$/.test(path)) {
+      const id = Number(path.split('/')[2]);
+      return json(sonarrMockState.episode || { id, hasFile: false, episodeFileId: null });
+    }
+    if (opts.method === 'GET' && path === '/release') return json(sonarrMockState.releases);
+    if (opts.method === 'GET' && path === '/history') return json({ page: 1, records: sonarrMockState.history });
+    if (opts.method === 'POST' && path.startsWith('/history/failed/')) return json({});
     if (opts.method === 'GET' && path.startsWith('/episodefile/')) {
       return sonarrMockState.episodeFile ? json(sonarrMockState.episodeFile) : json({}, 404);
     }

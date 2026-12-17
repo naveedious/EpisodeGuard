@@ -460,3 +460,18 @@ export async function manualImportEpisode({ outputPath, episodeId }) {
 export async function getEpisodeDetail(episodeId) {
   return sonarrReq('GET', `/episode/${episodeId}`);
 }
+
+export async function getEpisodeReleases(episodeId) {
+  const data = await sonarrReq('GET', `/release?episodeId=${episodeId}`);
+  return Array.isArray(data) ? data : [];
+}
+
+export async function getEpisodeHistory(episodeId) {
+  const data = await sonarrReq('GET', `/history?episodeId=${episodeId}&pageSize=50`);
+  return data?.records ?? (Array.isArray(data) ? data : []);
+}
+
+/** Sonarr's "mark as failed": blocklists that release and fires a search. */
+export async function markHistoryFailed(historyId) {
+  return sonarrReq('POST', `/history/failed/${historyId}`);
+}
