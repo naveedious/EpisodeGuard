@@ -87,6 +87,7 @@ Each failed attempt adds a Sonarr blocklist entry (`removeFromClient: true, bloc
 - Rows survive container restarts; the watcher resumes polling on boot.
 - The tick runs on every watcher poll, whether or not anyone is playing. Remediation never waits for a playback event.
 - Any queue item stuck in a non-completed state longer than `REMEDIATION_QUEUE_TIMEOUT_HOURS` (default: 6) counts as a failed attempt: remove with blocklist, retry.
+- The loop chooses the release itself rather than delegating to `EpisodeSearch`: it reads Sonarr's own release list, keeps what Sonarr would accept (or rejects only for the existing file), skips titles and quality tiers that have already failed for that episode, and grabs the highest-ranked one through `POST /release`. Tried releases live in `blocked_releases`.
 - A `searching` row whose releases are all rejected only because the episode still has a file cannot progress: Sonarr refuses upgrades while a file is present. Before the attempt is counted, the corrupt file is deleted from Sonarr, its source release is blocklisted through `history/failed`, the state clock is reset and the search is re-issued. The file is deleted outright rather than kept: it failed a full decode, and a copy would fill the host's disk. The delete only happens when the episode's current file id still matches the one recorded at detection.
 - If Sonarr reports the download failed before completion, same handling.
 
